@@ -18,7 +18,7 @@ fi
 if [[ -x "$data/bin/pgimport-linux" ]]; then
     importer=("$data/bin/pgimport-linux")
 else
-    importer=(go run ./cmd/pgimport)
+    importer=(go run -buildvcs=false ./cmd/pgimport)
 fi
 for release in "$@"; do
     "${importer[@]}" -data "$data" -python /usr/bin/python3 -release "$release"

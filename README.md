@@ -12,7 +12,7 @@ Use Go 1.22+, Python 3.10+, PostgreSQL with the pgvector extension available, an
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-go build -o .venv/bin/pgimport ./cmd/pgimport
+go build -buildvcs=false -o .venv/bin/pgimport ./cmd/pgimport
 
 # Debian/Ubuntu helper installs missing documentation tools and imports both releases.
 bash scripts/import-wsl.sh 16.8 17.4
@@ -44,7 +44,7 @@ Run from the checkout in PowerShell. Go and Python must be on PATH. Set up the P
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\download-sources.ps1
-go run ./cmd/pgimport -release 16.8 -data ../pgdoc-data -python .\.venv\Scripts\python.exe
+go run -buildvcs=false ./cmd/pgimport -release 16.8 -data ../pgdoc-data -python .\.venv\Scripts\python.exe
 powershell -ExecutionPolicy Bypass -File .\scripts\import-wsl.ps1
 .\.venv\Scripts\python.exe -m pgmanual --data ../pgdoc-data snapshots
 ```

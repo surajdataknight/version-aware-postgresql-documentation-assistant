@@ -9,7 +9,7 @@ $previousArch = $env:GOARCH
 try {
     $env:GOOS='linux'
     $env:GOARCH='amd64'
-    go build -o (Join-Path $bin.FullName 'pgimport-linux') ./cmd/pgimport
+    go build -buildvcs=false -o (Join-Path $bin.FullName 'pgimport-linux') ./cmd/pgimport
     if ($LASTEXITCODE) { throw 'Linux importer build failed' }
     wsl.exe --cd $project -- bash scripts/import-wsl.sh @Releases
     if ($LASTEXITCODE) { throw 'WSL import failed' }
