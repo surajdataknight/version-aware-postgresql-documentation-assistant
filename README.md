@@ -1,0 +1,98 @@
+# Version-aware PostgreSQL manual search
+
+Find a backup option for a specific PostgreSQL patch and reopen the passage in its frozen manual. A major such as `16` resolves to the highest indexed patch of that major. An explicit patch such as `16.8` must be installed.
+
+The importer checks the official release archive against the digest in `cmd/pgimport/releases.json`. It reads the bundled HTML when present. For releases such as 17.4 it configures the source tree and runs the PostgreSQL documentation build. Snapshots retain scoped HTML, a manifest and ordered blocks. A citation identifies the snapshot, page and block. Opening it checks the page digest and reads the corresponding nodes from the retained HTML.
+
+## Setup on Linux or WSL2
+
+Use Go 1.22+, Python 3.10+, PostgreSQL with the pgvector extension available, and a local database in which you can create the schema. Run commands from the checkout root. The examples keep archives, snapshots and traces in a sibling data directory.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+go build -o .venv/bin/pgimport ./cmd/pgimport
+
+# Debian/Ubuntu helper installs missing documentation tools and imports both releases.
+bash scripts/import-wsl.sh 16.8 17.4
+python -m pgmanual --data ../pgdoc-data snapshots
+```
+
+To import an individual release with the build prerequisites already installed, run `pgimport -release 16.8 -data ../pgdoc-data`. Supply `-index keyword` or `-index hybrid` to migrate the configured database and publish the index in the same command. The archive cache is checked on every import. Rendering the same archive with different tool versions can produce a different snapshot ID. Keep the data directory to preserve its citations.
+
+## Index and query
+
+Create a dedicated database, for example with `createdb pgmanual` using your existing PostgreSQL login. Use `PGDOC_DSN` to override the default connection `dbname=pgmanual`. Standard libpq connection variables and a password file also work.
+
+```sh
+python -m pgmanual --data ../pgdoc-data migrate
+python -m pgmanual --data ../pgdoc-data index <snapshot-id>
+python -m pgmanual --data ../pgdoc-data coverage
+python -m pgmanual --data ../pgdoc-data search 16 'pg_basebackup --checkpoint' --role client
+python -m pgmanual --data ../pgdoc-data open '<pgdoc://citation-from-search>'
+python -m pgmanual --data ../pgdoc-data trace <trace-id>
+```
+
+Index each snapshot once. The search combines exact command-qualified identifiers and PostgreSQL full-text ranks. Each route filters by build and role before ranking. The trace records which routes selected a passage. Publication changes the active pointer after validating the completed index. Builds stage one page per transaction. A session lock serializes imports for the same major. Readers resolve all requested builds once. An old snapshot can still be opened directly after another build becomes active.
+
+The verified 16.8 example returns the definition containing both checkpoint aliases and the default mode. The `open` command also works offline without a database or model. Local traces contain the search question and retrieved excerpts.
+
+## Windows
+
+Run from the checkout in PowerShell. Go and Python must be on PATH. Set up the Python environment with `py -3 -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. The importer can use that interpreter directly.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\download-sources.ps1
+go run ./cmd/pgimport -release 16.8 -data ../pgdoc-data -python .\.venv\Scripts\python.exe
+powershell -ExecutionPolicy Bypass -File .\scripts\import-wsl.ps1
+.\.venv\Scripts\python.exe -m pgmanual --data ../pgdoc-data snapshots
+```
+
+The WSL helper targets x86-64 Debian/Ubuntu. It cross-compiles the Go importer on Windows and runs it under WSL with the same archive and snapshot directories. The native 16.8 import and lexical query were exercised on Windows with Python 3.11 and PostgreSQL 17.11.
+
+## CPU embeddings and local answers
+
+Install the CPU build of PyTorch and the model dependencies, then download the two pinned model revisions. These steps require network access. Retrieval and generation use local files after download. Use one embedding or generation job at a time on a 16 GB host. The Windows CPU environment has an additional dependency constraint file. Pass `-c constraints-windows-cpu.txt` to the model installation command on Windows.
+
+```sh
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.0
+python -m pip install -r requirements-models.txt
+python -m pgmanual --data ../pgdoc-data download-models embedding
+python -m pgmanual --data ../pgdoc-data download-models generator
+python -m pgmanual --data ../pgdoc-data index <snapshot-id> --embeddings
+# Use the GGUF path printed by download-models generator.
+llama-server -m <gguf-path> -c 4096 -np 1 --host 127.0.0.1 --port 8080 --jinja
+```
+
+The encoder is BGE-small-en-v1.5 (MIT), revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`. It uses normalized CLS vectors, CPU batches of eight, and the model tokenizer on the final heading-plus-passage input. The generator is Qwen3-4B Q4_K_M (Apache-2.0), revision `bc640142c66e1fdd12af0bd68f40445458f3869b`. Its download is verified against the GGUF SHA-256. The local server must implement `/apply-template`, `/tokenize` and `/completion`. [BGE model card](https://huggingface.co/BAAI/bge-small-en-v1.5) · [Qwen GGUF model card](https://huggingface.co/Qwen/Qwen3-4B-GGUF) · [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+
+```sh
+python -m pgmanual --data ../pgdoc-data ask 17 'Which manifest does pg_basebackup -i require?'
+python -m pgmanual --data ../pgdoc-data compare 16 17 'When was incremental base backup introduced?'
+python -m pgmanual --data ../pgdoc-data compare 17 16 'Can this client take an incremental backup from this server?' --role client --other-role server
+python -m pgmanual --data ../pgdoc-data search 16 'pg_basebackup --checkpoint' --mode keyword
+```
+
+Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. Validation checks literal text and evidence identifiers against the final context. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
+
+## Evaluation and resource checks
+
+```sh
+python -m pgmanual --data ../pgdoc-data evaluate --modes keyword dense hybrid
+```
+
+Evaluation uses the same retrieval and packing functions as answers. Two reviewed questions check the checkpoint default and the client manifest plus WAL summary requirements. The report counts forbidden-release hits, invalid citations and which required source spans reached the final prompt. Run with the local generator available to measure packed-context recall. For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, rerun the evaluation, then select the structure-aware build by running `index <snapshot-id> --embeddings` again.
+
+On the Windows host, `python scripts/measure.py -- <command and arguments>` prints baseline and sampled peak physical RAM and dedicated NVIDIA memory for the entire machine, including WSL. The sample interval is at least 250 ms. Use it around the serving workload to check the 14 GB RAM and 10 GB GPU targets. Model-serving peaks and answer quality require a run with the downloaded weights.
+
+## Tests
+
+```sh
+go test ./...
+python -m unittest discover -s tests -v
+```
+
+Set `PGDOC_TEST_DSN` to an isolated PostgreSQL database with pgvector installed to run the integration test. The database tests create isolated schemas and clean them up. Its two small synthetic manuals deliberately give the same command different flags. The suite checks version isolation, missing patch handling, citation text, repeat indexing, interrupted publication with a second reader, and reuse of cached vectors with a synthetic encoder.
+
+Manual text is copyright the PostgreSQL Global Development Group and distributed under the PostgreSQL License. The importer downloads upstream material separately. The tiny test documents are synthetic. [Official source archives](https://www.postgresql.org/ftp/source/) · [PostgreSQL License](https://www.postgresql.org/about/licence/) · [Documentation build instructions](https://www.postgresql.org/docs/17/docguide-build.html)

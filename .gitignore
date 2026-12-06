@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+pgdoc-data/
+*.tar.bz2
+*.gguf
