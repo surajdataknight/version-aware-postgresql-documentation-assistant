@@ -87,6 +87,16 @@ class IndexTests(unittest.TestCase):
                 result = search(reader, selected, "pg_basebackup -i", ["client"], encoder=encoder, mode="hybrid")
                 old = next(h for h in result if "exact" in h["routes"])
                 self.assertTrue(any("dense" in h["routes"] for h in result))
+                # A long question naming an exact option can also match a clipped dense span.
+                from unittest.mock import patch
+                block = int(old["citation"].split("#b")[1])
+                with patch("pgmanual.dense.candidates", return_value=[
+                    ("app-pgbasebackup.html", 1, 0, 6), ("app-pgbasebackup.html", block, 0, 2)
+                ]):
+                    first_hit, = search(reader, selected, "pg_basebackup -i shared paragraph",
+                                        ["client"], limit=1, encoder=encoder, mode="hybrid")
+                self.assertEqual(first_hit["citation"], old["citation"])
+                self.assertEqual(first_hit["span"], (0, len(first_hit["text"])))
                 before = encoder.computed
                 index(writer, data, first, encoder)
                 self.assertEqual(before, encoder.computed)

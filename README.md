@@ -49,6 +49,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\import-wsl.ps1
 .\.venv\Scripts\python.exe -m pgmanual --data ../pgdoc-data snapshots
 ```
 
+After installing the model dependencies below, one PowerShell command prepares the two baseline manuals, the 17.5 update, and both pinned models. It verifies existing snapshots and reuses the archive cache. Run subsequent model commands with the same Python environment and Hugging Face cache. If the model dependencies are in a virtual environment, pass its interpreter with `-Python`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\prepare-offline.ps1
+```
+
 The WSL helper targets x86-64 Debian/Ubuntu. It cross-compiles the Go importer on Windows and runs it under WSL with the same archive and snapshot directories. The native 16.8 import and lexical query were exercised on Windows with Python 3.11 and PostgreSQL 17.11.
 
 ## CPU embeddings and local answers
@@ -74,7 +80,7 @@ python -m pgmanual --data ../pgdoc-data compare 17 16 'Can this client take an i
 python -m pgmanual --data ../pgdoc-data search 16 'pg_basebackup --checkpoint' --mode keyword
 ```
 
-Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. Validation checks literal text and evidence identifiers against the final context. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
+Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. The prompt includes the requested releases and roles. Explicit command names and acronyms in mixed-case questions must occur in the retrieved excerpts or their command labels. Validation checks literal text and evidence identifiers against the final context. A malformed or invalid response gets one retry with a stricter JSON schema. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
 
 ## Evaluation and resource checks
 
@@ -82,7 +88,7 @@ Hybrid search fuses exact identifiers, full-text results and exact pgvector cosi
 python -m pgmanual --data ../pgdoc-data evaluate --modes keyword dense hybrid
 ```
 
-Evaluation uses the same retrieval and packing functions as answers. Two reviewed questions check the checkpoint default and the client manifest plus WAL summary requirements. The report counts forbidden-release hits, invalid citations and which required source spans reached the final prompt. Run with the local generator available to measure packed-context recall. For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, rerun the evaluation, then select the structure-aware build by running `index <snapshot-id> --embeddings` again.
+Pass `--answers` to generate answers and report which reviewed facts occur in the final cited quotes. Candidate recall uses the selected character spans, and packed recall uses the text actually sent to the model. Evaluation uses the same retrieval and packing functions as answers. Two reviewed questions check the checkpoint default and the client manifest plus WAL summary requirements. The report counts forbidden-release hits, invalid citations and which required source spans reached the final prompt. Run with the local generator available to measure packed-context recall. For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, rerun the evaluation, then select the structure-aware build by running `index <snapshot-id> --embeddings` again.
 
 On the Windows host, `python scripts/measure.py -- <command and arguments>` prints baseline and sampled peak physical RAM and dedicated NVIDIA memory for the entire machine, including WSL. The sample interval is at least 250 ms. Use it around the serving workload to check the 14 GB RAM and 10 GB GPU targets. Model-serving peaks and answer quality require a run with the downloaded weights.
 
@@ -94,5 +100,7 @@ python -m unittest discover -s tests -v
 ```
 
 Set `PGDOC_TEST_DSN` to an isolated PostgreSQL database with pgvector installed to run the integration test. The database tests create isolated schemas and clean them up. Its two small synthetic manuals deliberately give the same command different flags. The suite checks version isolation, missing patch handling, citation text, repeat indexing, interrupted publication with a second reader, and reuse of cached vectors with a synthetic encoder.
+
+For an interruption check on real imported patches, set `PGDOC_TEST_DATA` to the snapshot directory's parent (the same value as `--data`), and set `PGDOC_TEST_OLD` and `PGDOC_TEST_NEW` to two snapshot IDs of the same major, older first. With `PGDOC_TEST_DSN` set, rerun the Python suite. The test interrupts staging after a committed page, checks the previous active patch from another connection, resumes, reopens the old citation and checks the warm replay. Set `PGDOC_TEST_EMBEDDINGS=1` to include pinned BGE vectors.
 
 Manual text is copyright the PostgreSQL Global Development Group and distributed under the PostgreSQL License. The importer downloads upstream material separately. The tiny test documents are synthetic. [Official source archives](https://www.postgresql.org/ftp/source/) · [PostgreSQL License](https://www.postgresql.org/about/licence/) · [Documentation build instructions](https://www.postgresql.org/docs/17/docguide-build.html)

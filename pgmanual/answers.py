@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import re
 from pathlib import Path
 from itertools import zip_longest
 from urllib.error import URLError
@@ -31,9 +32,10 @@ def fetch_generator():
 
 
 class LocalGenerator:
-    def __init__(self, port):
+    def __init__(self, port, *, scopes=()):
         if not 1 <= port <= 65535:
             raise ValueError("invalid llama.cpp port")
+        self.scopes = list(scopes)
         self.base = f"http://127.0.0.1:{port}"
 
     def call(self, path, payload):
@@ -43,16 +45,23 @@ class LocalGenerator:
             return json.load(response)
 
     def tokens(self, question, context):
+        request = {"question": question, "requested": self.scopes, "evidence": context}
         messages = [{"role": "system", "content": INSTRUCTIONS},
-                    {"role": "user", "content": json.dumps({"question": question, "evidence": context},
-                                                           ensure_ascii=False)}]
+                    {"role": "user", "content": json.dumps(request, ensure_ascii=False)}]
         prompt = self.call("/apply-template", {"messages": messages})["prompt"]
         return self.call("/tokenize", {"content": prompt, "add_special": True,
                                        "parse_special": True})["tokens"]
 
-    def complete(self, tokens):
+    def complete(self, tokens, *, repair=False):
+        schema = {"type": "object"}
+        if repair:
+            fields = {key: {"type": "string"} for key in ("id", "release", "role", "quote")}
+            claim = {"type": "object", "properties": fields, "required": list(fields),
+                     "additionalProperties": False}
+            schema = {"type": "object", "properties": {"claims": {"type": "array", "items": claim,
+                      "maxItems": 4}}, "required": ["claims"], "additionalProperties": False}
         response = self.call("/completion", {"prompt": tokens, "n_predict": 640, "temperature": 0,
-                                              "json_schema": {"type": "object"}, "cache_prompt": True})
+                                              "json_schema": schema, "cache_prompt": True})
         text = response["content"]
         return json.loads(text.split("</think>")[-1].strip())
 
@@ -73,6 +82,8 @@ def pack(question, groups, generator, maximum=4096, output=640):
             key = "E" + str(len(records) + 1)
             item = {"id": key, "release": hit["release"], "role": hit["role"],
                     "text": hit["text"][start:end]}
+            if hit.get("command"):
+                item["command"] = hit["command"]
             current = len(tokens) if tokens else base
             trial = generator.tokens(question, [*public, item])
             size = len(trial) - current
@@ -122,18 +133,44 @@ def validate(response, records):
 
 
 def answer(question, groups, generator):
+    # Explicit command names and acronyms identify the subject, even when generic terms
+    # such as "cluster" match unrelated passages. Account for common acronym plurals.
+    names = re.findall(r"\bpg_[a-z0-9_]+\b", question)
+    if not question.isupper():
+        names.extend(re.findall(r"\b[A-Z]{2,}s?\b", question))
+    passages = "\n".join(h.get("command", "") + "\n" + h["text"][slice(*h["span"])]
+                         for group in groups for h in group)
+    words = set(re.findall(r"\w+", passages.casefold()))
+    missing = []
+    for name in dict.fromkeys(names):
+        word = name.casefold()
+        forms = {word} if name.startswith("pg_") else {word.removesuffix("s"), word.removesuffix("s") + "s"}
+        if words.isdisjoint(forms):
+            missing.append(name)
+    if not any(groups) or missing:
+        out = {"status": "insufficient evidence", "missing_sides": list(range(len(groups))),
+               "context": {}, "prompt_tokens": 0, "claims": []}
+        if missing:
+            out["detail"] = "Retrieved excerpts do not name " + ", ".join(missing)
+        return out
     try:
         tokens, records = pack(question, groups, generator)
     except (URLError, TimeoutError, OSError, KeyError, ValueError) as exc:
         return {"status": "generator unavailable", "detail": str(exc), "context": [], "claims": []}
     out = {"context": records, "prompt_tokens": len(tokens), "claims": []}
     if tokens:
-        try:
-            out["claims"] = validate(generator.complete(tokens), records)
-        except (ValueError, KeyError, TypeError) as exc:
-            out["detail"] = str(exc)
-        except (URLError, TimeoutError, OSError) as exc:
-            return out | {"status": "generator unavailable", "detail": str(exc)}
+        for repair in (False, True):
+            try:
+                response = generator.complete(tokens, repair=repair)
+                out["claims"] = validate(response, records)
+                break
+            except (ValueError, KeyError, TypeError) as exc:
+                if repair:
+                    out["detail"] = str(exc)
+                else:
+                    out["repair_attempted"] = True
+            except (URLError, TimeoutError, OSError) as exc:
+                return out | {"status": "generator unavailable", "detail": str(exc)}
     covered = {c["side"] for c in out["claims"]}
     out["missing_sides"] = [s for s in range(len(groups)) if s not in covered]
     out["status"] = ("insufficient evidence" if not covered else

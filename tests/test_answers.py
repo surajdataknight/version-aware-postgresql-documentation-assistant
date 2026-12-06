@@ -1,6 +1,6 @@
 import unittest
 
-from pgmanual.answers import pack, validate
+from pgmanual.answers import LocalGenerator, answer, pack, validate
 from pgmanual.embedding import chunks
 
 
@@ -17,6 +17,43 @@ class FixtureGenerator:
 
 
 class PackingTests(unittest.TestCase):
+    def test_invalid_quote_gets_one_repair_using_the_same_context(self):
+        from unittest.mock import Mock
+        generator = FixtureGenerator()
+        false_claim = {"id": "E1", "release": "17.4", "role": "client", "quote": "invented"}
+        generator.complete = Mock(return_value={"claims": [false_claim]})
+        hit = {"release": "17.4", "role": "client", "text": "Use a manifest.", "span": (0, 15),
+               "citation": "fixture"}
+        outcome = answer("Which manifest?", [[hit]], generator)
+        self.assertEqual(outcome["status"], "insufficient evidence")
+        self.assertEqual(outcome["claims"], [])
+        first, second = generator.complete.call_args_list
+        self.assertEqual(first.args, second.args)
+        self.assertFalse(first.kwargs["repair"])
+        self.assertTrue(second.kwargs["repair"])
+
+    def test_empty_retrieval_abstains_without_server(self):
+        result = answer("pg_basebackup -i", [[], []], None)
+        self.assertEqual(result["status"], "insufficient evidence")
+        self.assertEqual(result["missing_sides"], [0, 1])
+
+    def test_unknown_named_subject_abstains_on_generic_matches(self):
+        hit = {"text": "Back up the database cluster.", "span": (0, 29), "command": ""}
+        result = answer("How do I configure Oracle RAC?", [[hit]], None)
+        self.assertEqual(result["status"], "insufficient evidence")
+        self.assertIn("RAC", result["detail"])
+
+    def test_template_includes_requested_side_even_without_evidence(self):
+        import json
+        from unittest.mock import patch
+        scopes = [{"release": "17.4", "role": "client"}, {"release": "16.8", "role": "server"}]
+        server = LocalGenerator(8080, scopes=scopes)
+        with patch.object(server, "call", side_effect=[{"prompt": "rendered"}, {"tokens": [1]}]) as call:
+            self.assertEqual(server.tokens("Which server is supported?", []), [1])
+        _, payload = call.call_args_list[0].args
+        request = json.loads(payload["messages"][-1]["content"])
+        self.assertEqual(request["requested"], scopes)
+
     def test_serialized_budget_preserves_all_offsets(self):
         block = {"headings": ["Manual", "Usage"], "aliases": ["-X"], "kind": "definition",
                  "text": "-X\nfirst requirement\nsecond requirement\nthird requirement"}

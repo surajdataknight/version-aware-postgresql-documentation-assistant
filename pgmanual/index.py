@@ -115,7 +115,7 @@ def search(conn, selected, question, roles=ROLES, limit=5, *, encoder=None, mode
     flags = FLAGS.findall(question)
     commands = [word for word in words if word.startswith("pg_")]
     flag_lookup = bool(commands and flags and WORDS.findall(FLAGS.sub(" ", question)) == commands)
-    tokens = flags if flag_lookup else list(dict.fromkeys([*flags, *words]))
+    tokens = flags if commands and flags else list(dict.fromkeys([*flags, *words]))
     # A short flag can mean something different on every command.
     if not commands:
         tokens = [token for token in tokens if not token.startswith("-")]
@@ -151,15 +151,20 @@ def search(conn, selected, question, roles=ROLES, limit=5, *, encoder=None, mode
             if eligible is not None and key not in eligible:
                 continue
             hits.setdefault(key, {})[route] = rank
-    def score(key):
-        return sum(1 / (60 + r) for r in hits[key].values())
+    def rank_key(key):
+        routes = hits[key]
+        # Keep a named command option ahead of passages that merely agree across text and vector search.
+        named_option = bool(commands and flags and "exact" in routes)
+        fusion = sum(1 / (60 + rank) for rank in routes.values())
+        return (not named_option, -fusion, key)
     result = []
-    for page, n in sorted(hits, key=lambda k: (-score(k), k))[:limit]:
-        role, body = conn.execute("""SELECT role,body FROM manual_evidence
+    for page, n in sorted(hits, key=rank_key)[:limit]:
+        role, body, command = conn.execute("""SELECT role,body,command FROM manual_evidence
                                     WHERE build_id=%s AND page=%s AND ordinal=%s""",
                                   (build, page, n)).fetchone()
-        result.append({"release": label, "role": role, "routes": hits[page, n], "text": body,
-                       "span": spans.get((page, n), (0, len(body))), "citation": citation(snapshot, page, n)})
+        span = (0, len(body)) if "exact" in hits[page, n] else spans.get((page, n), (0, len(body)))
+        result.append({"release": label, "role": role, "command": command, "routes": hits[page, n], "text": body,
+                       "span": span, "citation": citation(snapshot, page, n)})
     return result
 
 
@@ -189,7 +194,7 @@ def expand(conn, selected, hits, roles, data, limit=2):
                                    (build, page, n, list(roles))).fetchone()
                 if row:
                     seen.add(loc)
-                    extra.append({"release": label, "role": row[0], "text": linked["text"],
+                    extra.append({"release": label, "role": row[0], "command": linked["command"], "text": linked["text"],
                                   "span": (0, len(linked["text"])), "citation": loc,
                                   "routes": {"xref": hit["citation"]}})
                 break

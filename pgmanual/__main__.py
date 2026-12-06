@@ -16,6 +16,7 @@ def main():
     bench = sub.add_parser("evaluate")
     bench.add_argument("--modes", nargs="+", choices=["keyword", "dense", "hybrid"], default=["keyword"])
     bench.add_argument("--port", type=int, default=8080)
+    bench.add_argument("--answers", action="store_true", help="generate and score final cited quotes")
     sub.add_parser("coverage")
     sub.add_parser("snapshots")
     sub.add_parser("verify").add_argument("snapshot")
@@ -68,7 +69,7 @@ def main():
                 migrate(conn)
             elif args.action == "evaluate":
                 from .evaluate import evaluate
-                for result in evaluate(conn, data, args.modes, args.port):
+                for result in evaluate(conn, data, args.modes, args.port, answers=args.answers):
                     print(json.dumps(result))
             elif args.action == "index":
                 if args.flat and not args.embeddings:
@@ -106,7 +107,8 @@ def main():
                 if args.action != "search":
                     from .answers import LocalGenerator, answer
                     start_answer = time.perf_counter()
-                    trace.update(answer(args.question, groups, LocalGenerator(args.port)))
+                    scopes = [{"release": selected[0], "role": role or "all"} for selected, role in sides]
+                    trace.update(answer(args.question, groups, LocalGenerator(args.port, scopes=scopes)))
                     trace["answer_ms"] = (time.perf_counter() - start_answer) * 1000
                 trace_id = uuid.uuid4()
                 folder = data / "traces"
@@ -121,6 +123,8 @@ def main():
                         print("No eligible passages.")
                 else:
                     print(trace["status"])
+                    if trace.get("detail"):
+                        print(trace["detail"])
                     for claim in trace["claims"]:
                         print(f"PostgreSQL {claim['release']} ({claim['role']}) | {claim['quote']}\n{claim['citation']}")
                     for side in trace.get("missing_sides", []):
