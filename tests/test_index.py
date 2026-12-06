@@ -42,6 +42,8 @@ class IndexTests(unittest.TestCase):
                         self.assertEqual(search(conn, resolve(versions, major), "pg_basebackup -i", ["client"]), [])
                     else:
                         self.assertIn("exact", hits[0]["routes"])
+                        literal = search(conn, resolve(versions, major), "pg_basebackup -i", ["client"])
+                        self.assertEqual([h["citation"] for h in literal], [hits[0]["citation"]])
             finally:
                 conn.rollback()
 

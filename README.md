@@ -36,7 +36,7 @@ python -m pgmanual --data ../pgdoc-data trace <trace-id>
 
 Index each snapshot once. The search combines exact command-qualified identifiers and PostgreSQL full-text ranks. Each route filters by build and role before ranking. The trace records which routes selected a passage. Publication changes the active pointer after validating the completed index. Builds stage one page per transaction. A session lock serializes imports for the same major. Readers resolve all requested builds once. An old snapshot can still be opened directly after another build becomes active.
 
-The verified 16.8 example returns the definition containing both checkpoint aliases and the default mode. The `open` command also works offline without a database or model. Local traces contain the search question and retrieved excerpts.
+On the pinned manuals, a client search for `pg_basebackup -i` returns the option requiring the reference backup manifest in 17.4 and no matching definition in 16.8. A bare command and flag restricts results to entries with that exact option. A longer question can also retrieve related passages, such as the server's WAL summary requirements. In 16.8, `pg_basebackup --checkpoint` returns both checkpoint aliases and the default mode. The `open` command also works offline without a database or model. Local traces contain the search question and retrieved excerpts.
 
 ## Windows
 

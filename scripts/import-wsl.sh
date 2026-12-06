@@ -5,7 +5,7 @@ project=$(cd "$(dirname "$0")/.." && pwd)
 cd "$project"
 data=$(realpath -m "${PGDOC_DATA:-../pgdoc-data}")
 mkdir -p "$data"
-packages=(build-essential flex bison perl pkg-config libxml2-utils xsltproc docbook-xml docbook-xsl python3-lxml)
+packages=(build-essential bzip2 flex bison perl pkg-config libxml2-utils xsltproc docbook-xml docbook-xsl python3-lxml)
 missing=()
 for package in "${packages[@]}"; do
     state=$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)

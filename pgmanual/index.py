@@ -114,7 +114,8 @@ def search(conn, selected, question, roles=ROLES, limit=5, *, encoder=None, mode
     words = WORDS.findall(question)
     flags = FLAGS.findall(question)
     commands = [word for word in words if word.startswith("pg_")]
-    tokens = list(dict.fromkeys([*flags, *words]))
+    flag_lookup = bool(commands and flags and WORDS.findall(FLAGS.sub(" ", question)) == commands)
+    tokens = flags if flag_lookup else list(dict.fromkeys([*flags, *words]))
     # A short flag can mean something different on every command.
     if not commands:
         tokens = [token for token in tokens if not token.startswith("-")]
@@ -124,7 +125,7 @@ def search(conn, selected, question, roles=ROLES, limit=5, *, encoder=None, mode
           AND (cardinality(%s::text[])=0 OR command=ANY(%s))
         ORDER BY page,ordinal LIMIT %s""",
         (build, list(roles), tokens, commands, commands, limit * 4)).fetchall()
-    if commands and flags and not exact and not WORDS.findall(FLAGS.sub("", question).replace(commands[0], "").strip()):
+    if flag_lookup and not exact:
         return []
     lexical = conn.execute("""
         WITH q AS (SELECT to_tsquery('english', string_agg(quote_literal(t), ' | ')) AS ts
@@ -144,8 +145,11 @@ def search(conn, selected, question, roles=ROLES, limit=5, *, encoder=None, mode
             spans.setdefault((page, ordinal), (start, end))
         routes["dense"] = list(spans)
     hits = {}
+    eligible = set(exact) if flag_lookup else None
     for route, results in routes.items():
         for rank, key in enumerate(results, 1):
+            if eligible is not None and key not in eligible:
+                continue
             hits.setdefault(key, {})[route] = rank
     def score(key):
         return sum(1 / (60 + r) for r in hits[key].values())
