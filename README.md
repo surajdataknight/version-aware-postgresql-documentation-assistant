@@ -100,7 +100,15 @@ With the pinned BGE encoder and Qwen generator, each reviewed question has two r
 | 16.8 checkpoint option and default | 2/2 | 2/2 | 2/2 | 2/2 |
 | 17.4 reference manifest and WAL summary interval | 2/2 | 1/2 | 2/2 | 1/2 |
 
-On the Windows host, `python scripts/measure.py -- <command and arguments>` prints baseline and sampled peak physical RAM and dedicated NVIDIA memory for the entire machine, including WSL. The sample interval is at least 250 ms. Use it around the serving workload to check the 14 GB RAM and 10 GB GPU targets. On a 16 GB Windows host with an RTX 3060, indexing the three releases peaked at 13,820 MiB host RAM and 1,294 MiB dedicated GPU memory. An offline run covering evaluation, model startup and CLI queries peaked at 14,997 MiB host RAM and 4,289 MiB GPU from a 13,064 MiB RAM baseline. This exceeded the host RAM target. Available headroom depends on the other processes running.
+On the Windows host, `python scripts/measure.py -- <command and arguments>` samples physical RAM and dedicated NVIDIA memory for the entire machine, including WSL, at intervals of at least 250 ms. These runs used a 16 GB host with an RTX 3060 and a single 4,096-token llama.cpp slot.
+
+| Offline workload | Baseline host RAM | Peak host RAM | Peak dedicated GPU |
+| --- | ---: | ---: | ---: |
+| BGE indexing, three releases | 13,087 MiB | 13,820 MiB | 1,294 MiB |
+| 17.4 manifest and WAL question, including local server startup | 11,726 MiB | 12,827 MiB | 4,281 MiB |
+| Retrieval evaluation, index selection and CLI queries, including local server startup | 13,064 MiB | 14,997 MiB | 4,289 MiB |
+
+The single-question demo met the RAM and GPU targets. The longer evaluation exceeded the 14 GB host RAM target. Citation validation checks the release, role and literal text. In a mixed-version example the generator also selected a passage about backup placement that did not answer the compatibility question. Reviewing the relevance of each returned quote catches this failure.
 
 ## Tests
 
