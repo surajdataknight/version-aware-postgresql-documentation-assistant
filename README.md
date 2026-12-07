@@ -153,6 +153,24 @@ python -m pgmanual --data ../pgdoc-data score run.jsonl --reviews reviews.jsonl
 
 For the flat-window comparison, rebuild each release under evaluation with `index SNAPSHOT_ID --embeddings --flat`, using the same snapshot IDs. Repeat the evaluation with the same cutoff and prompt budget. Run `index SNAPSHOT_ID --embeddings` for each release again to republish its structured build.
 
+### End-to-end benchmark on December 7, 2026
+
+On Windows with an RTX 3060, the pinned BGE encoder and Qwen generator ran four cases per mode against the 16.8, 17.4, and 17.5 snapshots. Three cases had answers in the selected manuals and one called for abstention. Latencies cover retrieval through answer validation and exclude model startup. With four runs per mode, the nearest-rank p95 is the slowest run.
+
+| Mode | Mean fact recall@5 | Required facts in answers | Complete answers | p50 | Slowest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Keyword | 100% | 4/5 | 2/3 | 2.27 s | 2.90 s |
+| Dense | 83% | 3/5 | 2/3 | 2.64 s | 2.93 s |
+| Hybrid | 100% | 5/5 | 3/3 | 1.54 s | 5.52 s |
+
+All 12 runs passed the release, role, and citation checks. Every mode correctly abstained on the 17.4 minimum-version question and cited the explicit server 17+ requirement in 17.5. For the two-part incremental backup question, keyword search put both required facts in the prompt but returned only the manifest requirement. Dense retrieval missed the required manifest wording, and the answer routine abstained. Hybrid answered both parts.
+
+Five additional hybrid checks exercised version comparisons and unfamiliar questions. The CLI cited the `spread` default for both 16.8 and 17.4 and abstained on the unrelated Oracle RAC query. It reported insufficient evidence for the 17.4-client/16.8-server compatibility question. For the 17.5-client/16.8-server pairing, it returned the 17.5 client rule and flagged the gap on the server side.
+
+The 16.8 tar-to-stdout question exposed an unnecessary abstention. The prompt contained the `pg_basebackup` passage saying to use `-` as the destination, but the CLI reported insufficient evidence. The passage also states that the cluster must have no additional tablespaces and that WAL streaming cannot be used.
+
+### Earlier retrieval and resource measurements
+
 In the earlier two-question run with the pinned BGE encoder and Qwen generator, each question had two required source spans. The table counts spans present in the final model input. Both structure-aware hybrid answers also quoted all required facts. The six structure-aware retrieval runs produced zero wrong-release hits and zero invalid citations.
 
 | Question | Structure-aware keyword | Structure-aware dense | Structure-aware hybrid | Flat hybrid |
