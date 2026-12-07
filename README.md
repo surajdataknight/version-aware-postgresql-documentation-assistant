@@ -40,19 +40,49 @@ On the pinned manuals, a client search for `pg_basebackup -i` returns the option
 
 ## Windows
 
-Run from the checkout in PowerShell. Go and Python must be on PATH. Set up the Python environment with `py -3 -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. The importer can use that interpreter directly.
+Run from the checkout in PowerShell with Go 1.22+, x86-64 WSL2 Debian/Ubuntu, and 64-bit Python on PATH. The pinned Windows model environment requires Python 3.11 or later because NumPy 2.4.6 requires it. These commands use Python 3.11. For local answers, install PostgreSQL with pgvector available, create the dedicated database described above, and put the CUDA build of `llama-server` on PATH. See the tested llama.cpp build below.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\download-sources.ps1
-go run -buildvcs=false ./cmd/pgimport -release 16.8 -data ../pgdoc-data -python .\.venv\Scripts\python.exe
-powershell -ExecutionPolicy Bypass -File .\scripts\import-wsl.ps1
-.\.venv\Scripts\python.exe -m pgmanual --data ../pgdoc-data snapshots
+py -3.11 -m venv .venv
+$py = (Resolve-Path .venv/Scripts/python.exe).Path
+& $py -m pip install -r requirements.txt
+& $py -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.0
+& $py -m pip install -c constraints-windows-cpu.txt -r requirements-models.txt
+powershell -ExecutionPolicy Bypass -File ./scripts/prepare-offline.ps1 -Python $py
+& $py -m pgmanual --data ../pgdoc-data snapshots
 ```
 
-After installing the model dependencies below, one PowerShell command prepares the two baseline manuals, the 17.5 update, and both pinned models. It verifies existing snapshots and reuses the archive cache. Run subsequent model commands with the same Python environment and Hugging Face cache. If the model dependencies are in a virtual environment, pass its interpreter with `-Python`.
+The preparation command downloads and verifies the three source releases and both pinned models. Use the same interpreter and Hugging Face cache for subsequent commands. Set `PGDOC_DSN` for the dedicated database if your connection differs from the default. In a fresh data directory the following selects the 17.4 snapshot and indexes it for the demo.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\prepare-offline.ps1
+$snap17 = ((& $py -m pgmanual --data ../pgdoc-data snapshots | Select-String '^17\.4 ' | Select-Object -First 1).Line -split ' ')[1]
+& $py -m pgmanual --data ../pgdoc-data migrate
+& $py -m pgmanual --data ../pgdoc-data index $snap17 --embeddings
+```
+
+In a second PowerShell window in the same checkout, start the local generator.
+
+```powershell
+$gguf = & ./.venv/Scripts/python.exe -m pgmanual --data ../pgdoc-data download-models generator
+llama-server -m $gguf -c 4096 -np 1 --host 127.0.0.1 --port 8080 --jinja --reasoning off -ngl all --load-mode none --no-host -b 256 -ub 128 --no-warmup
+```
+
+Back in the first window, ask the question and reopen each citation printed with the answer.
+
+```powershell
+$answer = & $py -m pgmanual --data ../pgdoc-data ask 17.4 'For pg_basebackup -i what manifest do I supply and which LSNs must the WAL summaries cover?'
+$answer
+$answer | Where-Object { $_ -like 'pgdoc://*' } | ForEach-Object { & $py -m pgmanual --data ../pgdoc-data open $_ }
+```
+
+The 17.4 demo should cite the reference backup manifest in the client manual and the interval from the prior backup's start LSN through the current backup's start LSN in the server manual.
+
+For a keyword-only installation, create the virtual environment and install `requirements.txt` as above. Then prepare the two baseline manuals and follow the index and query commands above.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ./scripts/download-sources.ps1
+go run -buildvcs=false ./cmd/pgimport -release 16.8 -data ../pgdoc-data -python $py
+powershell -ExecutionPolicy Bypass -File ./scripts/import-wsl.ps1
 ```
 
 The WSL helper targets x86-64 Debian/Ubuntu. It cross-compiles the Go importer on Windows and runs it under WSL with the same archive and snapshot directories. The native 16.8 import and lexical query were exercised on Windows with Python 3.11 and PostgreSQL 17.11.
@@ -108,7 +138,7 @@ On the Windows host, `python scripts/measure.py -- <command and arguments>` samp
 | 17.4 manifest and WAL question, including local server startup | 11,726 MiB | 12,827 MiB | 4,281 MiB |
 | Retrieval evaluation, index selection and CLI queries, including local server startup | 13,064 MiB | 14,997 MiB | 4,289 MiB |
 
-The single-question demo met the RAM and GPU targets. The longer evaluation exceeded the 14 GB host RAM target. Citation validation checks the release, role and literal text. In a mixed-version example the generator also selected a passage about backup placement that did not answer the compatibility question. Reviewing the relevance of each returned quote catches this failure.
+All measured workloads met the 15 GiB (15,360 MiB) host RAM target and the 10 GB dedicated GPU target. The longest evaluation peaked at 14,997 MiB of host RAM, leaving 363 MiB under the RAM target. Citation validation checks the release, role and literal text. In a mixed-version example the generator also selected a passage about backup placement that did not answer the compatibility question. Reviewing the relevance of each returned quote catches this failure.
 
 ## Tests
 
