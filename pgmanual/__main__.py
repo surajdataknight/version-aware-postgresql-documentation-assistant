@@ -142,6 +142,9 @@ def main():
                         print(trace["detail"])
                     for claim in trace["claims"]:
                         print(f"PostgreSQL {claim['release']} ({claim['role']}) | {claim['quote']}\n{claim['citation']}")
+                    if trace["status"] == "partial evidence":
+                        for part in trace.get("missing_parts", []):
+                            print(f"Insufficient evidence for: {part}")
                     for side in trace.get("missing_sides", []):
                         print(f"Insufficient evidence for PostgreSQL {sides[side][0][0]} {sides[side][1] or ''}".rstrip())
 

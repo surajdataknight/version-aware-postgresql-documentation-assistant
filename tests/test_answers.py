@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from pgmanual.answers import LocalGenerator, answer, pack, validate
 from pgmanual.embedding import chunks
@@ -53,6 +55,60 @@ class PackingTests(unittest.TestCase):
         _, payload = call.call_args_list[0].args
         request = json.loads(payload["messages"][-1]["content"])
         self.assertEqual(request["requested"], scopes)
+
+    def test_only_reviewed_quotes_count_toward_answer_status(self):
+        scopes = [{"release": "17.4", "role": "client"}, {"release": "16.8", "role": "server"}]
+        server = LocalGenerator(8080, scopes=scopes)
+        question = "Can this client take an incremental backup from this server?"
+        quotes = ["Incremental backups require server version 17 or later.",
+                  "Instructs the server where to place the base backup."]
+        groups = [[scope | {"text": quote, "citation": str(i), "span": (0, len(quote))}]
+                  for i, (scope, quote) in enumerate(zip(scopes, quotes))]
+        claims = [scope | {"id": f"{scope['release']}/{scope['role']}/E{i}", "quote": quote}
+                  for i, (scope, quote) in enumerate(zip(scopes, quotes), 1)]
+        with patch.object(server, "tokens", return_value=[1]), patch.object(
+                server, "complete", return_value={"claims": claims}), patch.object(
+                server, "review_json", side_effect=[{"support": quotes[0]}, {"reason": "States the minimum version.", "grade": "answers_question"},
+                                                    {"support": quotes[1]}]):
+            result = answer(question, groups, server)
+        self.assertEqual(result["status"], "partial evidence")
+        self.assertEqual(result["missing_sides"], [1])
+        self.assertEqual([c["citation"] for c in result["claims"]], ["0"])
+
+    def test_unverified_reviews_cannot_publish_a_citation(self):
+        server = LocalGenerator(8080, scopes=[{"release": "17.4", "role": "client"}])
+        question = "Where is the backup written?"
+        hit = {"release": "17.4", "role": "client", "text": "At the target.", "span": (0, 14),
+               "citation": "fixture"}
+        claim = {"id": "E1", "quote": hit["text"], "release": "17.4", "role": "client"}
+        for review in ({"support": ""}, {"support": "invented"}, {}, {"support": None}):
+            with self.subTest(review=review), patch.object(server, "tokens", return_value=[1]), patch.object(
+                    server, "complete", return_value={"claims": [claim]}), patch.object(
+                    server, "review_json", return_value=review):
+                result = answer(question, [[hit]], server)
+            self.assertEqual(result["status"], "insufficient evidence")
+            self.assertEqual(result["claims"], [])
+
+    @unittest.skipUnless(os.environ.get("PGDOC_TEST_LLAMA_PORT"), "requires the pinned local generator")
+    def test_local_reviewer_distinguishes_location_from_compatibility(self):
+        server_port = int(os.environ["PGDOC_TEST_LLAMA_PORT"])
+        server = LocalGenerator(server_port, scopes=[
+            {"release": "17.4", "role": "client"}, {"release": "16.8", "role": "server"}])
+        location = "Instructs the server where to place the base backup. The default target is client, which specifies that the backup should be sent to the machine where pg_basebackup is running."
+        question = "Can this client take an incremental backup from this server?"
+        command = {"command": "pg_basebackup"}
+        for text, expected in [(location, False),
+                               ("Incremental backups only work with server version 17 and later.", True)]:
+            claim = {"release": "17.4", "role": "client", "quote": text}
+            support = server.supporting_span(question, claim, command, requires_version_rule=True)
+            self.assertEqual(bool(support), expected)
+
+        server = LocalGenerator(server_port, scopes=[{"release": "17.4", "role": "client"}])
+        claim = {"release": "17.4", "role": "client", "quote": location}
+        for question, expected in [("Where does pg_basebackup send the backup by default?", True),
+                                   ("Which manifest must I provide to pg_basebackup?", False)]:
+            span = server.supporting_span(question, claim, command, requires_version_rule=False)
+            self.assertEqual(bool(span), expected)
 
     def test_serialized_budget_preserves_all_offsets(self):
         block = {"headings": ["Manual", "Usage"], "aliases": ["-X"], "kind": "definition",

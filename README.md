@@ -113,7 +113,7 @@ python -m pgmanual --data ../pgdoc-data search 16 'pg_basebackup --checkpoint' -
 
 The mixed-role example requires the 17.5 update. Its client manual says that incremental backup requires server version 17 or later. The corresponding paragraph in 17.4 discusses WAL streaming and tar format only. Each result links to the wording in its own snapshot.
 
-Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. The prompt includes the requested releases and roles. In comparisons each evidence ID also carries its release and role, so similar passages from two manuals remain distinguishable. Explicit command names and acronyms in mixed-case questions must occur in the retrieved excerpts or their command labels. Validation checks literal text and evidence identifiers against the final context. A malformed or invalid response gets one retry with a stricter JSON schema. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
+Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. The prompt includes the requested releases and roles. In comparisons each evidence ID also carries its release and role, so similar passages from two manuals remain distinguishable. Explicit command names and acronyms in mixed-case questions must occur in the retrieved excerpts or their command labels. Validation checks literal text and evidence identifiers against the final context. A malformed or invalid response gets one retry with a stricter JSON schema. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Before displaying a quote, the CLI asks the local model to extract the words that answer the question, checks that they occur verbatim, and asks it to grade that proposed answer against the question and quote. Recognized version-compatibility questions also require explicit version language in the supporting words. The trace records the accepted support spans. Queries with no accepted citations report insufficient evidence. A comparison or multi-part question can report partial evidence.
 
 ## Evaluation and resource checks
 
@@ -152,7 +152,7 @@ On the Windows host, `python scripts/measure.py -- <command and arguments>` samp
 | 17.4 manifest and WAL question, including local server startup | 11,726 MiB | 12,827 MiB | 4,281 MiB |
 | Retrieval evaluation, index selection and CLI queries, including local server startup | 13,064 MiB | 14,997 MiB | 4,289 MiB |
 
-All measured workloads met the 15 GiB (15,360 MiB) host RAM target and the 10 GB dedicated GPU target. The longest evaluation peaked at 14,997 MiB of host RAM, leaving 363 MiB under the RAM target. Citation validation checks the release, role and literal text. In a mixed-version example the generator also selected a passage about backup placement that did not answer the compatibility question. Reviewing the relevance of each returned quote catches this failure.
+All measured workloads met the 15 GiB (15,360 MiB) host RAM target and the 10 GB dedicated GPU target. The longest evaluation peaked at 14,997 MiB of host RAM, leaving 363 MiB under the RAM target. Citation validation checks the release, role and literal text. The measurements above predate the extra citation-review calls. Replaying the mixed-version example with the pinned model rejected the backup-placement passage. The model can still misjudge relevance, and the review adds local inference time.
 
 ## Tests
 
@@ -160,6 +160,8 @@ All measured workloads met the 15 GiB (15,360 MiB) host RAM target and the 10 GB
 go test ./...
 python -m unittest discover -s tests -v
 ```
+
+Set `PGDOC_TEST_LLAMA_PORT` to the port of the pinned local llama.cpp server to exercise the citation reviewer with compatibility, backup-location and manifest questions.
 
 Set `PGDOC_TEST_DSN` to an isolated PostgreSQL database with pgvector installed to run the integration test. The database tests create isolated schemas and clean them up. Its two small synthetic manuals deliberately give the same command different flags. The suite checks version isolation, missing patch handling, citation text, repeat indexing, interrupted publication with a second reader, and reuse of cached vectors with a synthetic encoder.
 
