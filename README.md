@@ -68,29 +68,39 @@ python -m pgmanual --data ../pgdoc-data download-models embedding
 python -m pgmanual --data ../pgdoc-data download-models generator
 python -m pgmanual --data ../pgdoc-data index <snapshot-id> --embeddings
 # Use the GGUF path printed by download-models generator.
-llama-server -m <gguf-path> -c 4096 -np 1 --host 127.0.0.1 --port 8080 --jinja
+llama-server -m <gguf-path> -c 4096 -np 1 --host 127.0.0.1 --port 8080 --jinja \
+    --reasoning off -ngl all --load-mode none --no-host -b 256 -ub 128 --no-warmup
 ```
 
-The encoder is BGE-small-en-v1.5 (MIT), revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`. It uses normalized CLS vectors, CPU batches of eight, and the model tokenizer on the final heading-plus-passage input. The generator is Qwen3-4B Q4_K_M (Apache-2.0), revision `bc640142c66e1fdd12af0bd68f40445458f3869b`. Its download is verified against the GGUF SHA-256. The local server must implement `/apply-template`, `/tokenize` and `/completion`. [BGE model card](https://huggingface.co/BAAI/bge-small-en-v1.5) · [Qwen GGUF model card](https://huggingface.co/Qwen/Qwen3-4B-GGUF) · [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+The server flags above were exercised with llama.cpp build 12823 (commit `3ab385146`) and an RTX 3060. The encoder is BGE-small-en-v1.5 (MIT), revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`. It uses normalized CLS vectors, CPU batches of eight, and the model tokenizer on the final heading-plus-passage input. The generator is Qwen3-4B Q4_K_M (Apache-2.0), revision `bc640142c66e1fdd12af0bd68f40445458f3869b`. Its download is verified against the GGUF SHA-256. The local server must implement `/apply-template`, `/tokenize` and `/completion`. [BGE model card](https://huggingface.co/BAAI/bge-small-en-v1.5) · [Qwen GGUF model card](https://huggingface.co/Qwen/Qwen3-4B-GGUF) · [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
 ```sh
 python -m pgmanual --data ../pgdoc-data ask 17 'Which manifest does pg_basebackup -i require?'
 python -m pgmanual --data ../pgdoc-data compare 16 17 'When was incremental base backup introduced?'
-python -m pgmanual --data ../pgdoc-data compare 17 16 'Can this client take an incremental backup from this server?' --role client --other-role server
+python -m pgmanual --data ../pgdoc-data compare 17.5 16.8 'Which server versions support pg_basebackup --incremental?' --role client --other-role server
 python -m pgmanual --data ../pgdoc-data search 16 'pg_basebackup --checkpoint' --mode keyword
 ```
 
-Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. The prompt includes the requested releases and roles. Explicit command names and acronyms in mixed-case questions must occur in the retrieved excerpts or their command labels. Validation checks literal text and evidence identifiers against the final context. A malformed or invalid response gets one retry with a stricter JSON schema. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
+The mixed-role example requires the 17.5 update. Its client manual says that incremental backup requires server version 17 or later. The corresponding paragraph in 17.4 discusses WAL streaming and tar format only. Each result links to the wording in its own snapshot.
+
+Hybrid search fuses exact identifiers, full-text results and exact pgvector cosine search. Cache keys include the serialized text, model revision, pooling, normalization and inference library versions. Comparisons reserve a token allowance for each selected side. Each answer prints release- and role-labeled quotes. The prompt includes the requested releases and roles. In comparisons each evidence ID also carries its release and role, so similar passages from two manuals remain distinguishable. Explicit command names and acronyms in mixed-case questions must occur in the retrieved excerpts or their command labels. Validation checks literal text and evidence identifiers against the final context. A malformed or invalid response gets one retry with a stricter JSON schema. A missing side is reported explicitly. The trace retains the candidate list, packed text, token count, timings and validation status. Human review is still needed to judge whether the selected quotation answers the question.
 
 ## Evaluation and resource checks
 
 ```sh
-python -m pgmanual --data ../pgdoc-data evaluate --modes keyword dense hybrid
+python -m pgmanual --data ../pgdoc-data evaluate --answers --modes keyword dense hybrid
 ```
 
 Pass `--answers` to generate answers and report which reviewed facts occur in the final cited quotes. Candidate recall uses the selected character spans, and packed recall uses the text actually sent to the model. Evaluation uses the same retrieval and packing functions as answers. Two reviewed questions check the checkpoint default and the client manifest plus WAL summary requirements. The report counts forbidden-release hits, invalid citations and which required source spans reached the final prompt. Run with the local generator available to measure packed-context recall. For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, rerun the evaluation, then select the structure-aware build by running `index <snapshot-id> --embeddings` again.
 
-On the Windows host, `python scripts/measure.py -- <command and arguments>` prints baseline and sampled peak physical RAM and dedicated NVIDIA memory for the entire machine, including WSL. The sample interval is at least 250 ms. Use it around the serving workload to check the 14 GB RAM and 10 GB GPU targets. Model-serving peaks and answer quality require a run with the downloaded weights.
+With the pinned BGE encoder and Qwen generator, each reviewed question has two required source spans. The table counts spans present in the final model input. Both structure-aware hybrid answers also quoted all required facts. The six structure-aware retrieval runs produced zero wrong-release hits and zero invalid citations.
+
+| Question | Structure-aware keyword | Structure-aware dense | Structure-aware hybrid | Flat hybrid |
+| --- | ---: | ---: | ---: | ---: |
+| 16.8 checkpoint option and default | 2/2 | 2/2 | 2/2 | 2/2 |
+| 17.4 reference manifest and WAL summary interval | 2/2 | 1/2 | 2/2 | 1/2 |
+
+On the Windows host, `python scripts/measure.py -- <command and arguments>` prints baseline and sampled peak physical RAM and dedicated NVIDIA memory for the entire machine, including WSL. The sample interval is at least 250 ms. Use it around the serving workload to check the 14 GB RAM and 10 GB GPU targets. On a 16 GB Windows host with an RTX 3060, indexing the three releases peaked at 13,820 MiB host RAM and 1,294 MiB dedicated GPU memory. An offline run covering evaluation, model startup and CLI queries peaked at 14,997 MiB host RAM and 4,289 MiB GPU from a 13,064 MiB RAM baseline. This exceeded the host RAM target. Available headroom depends on the other processes running.
 
 ## Tests
 

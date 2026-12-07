@@ -71,6 +71,8 @@ class PackingTests(unittest.TestCase):
         groups = [[hit("16.8", "a" * 50), hit("16.8", "old fact")], [hit("17.4", "new fact")]]
         _, context = pack("q", groups, FixtureGenerator(), maximum=55, output=10)
         self.assertEqual({v["text"] for v in context.values()}, {"old fact", "new fact"})
+        for key, item in context.items():
+            self.assertTrue(key.startswith(f"{item['release']}/{item['role']}/"))
         ref, entry = next(iter(context.items()))
         valid = {"id": ref, "quote": entry["text"], "role": entry["role"], "release": entry["release"]}
         self.assertEqual(validate({"claims": [valid]}, context)[0]["citation"], entry["citation"])

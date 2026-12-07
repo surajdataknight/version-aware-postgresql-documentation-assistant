@@ -15,8 +15,10 @@ INSTRUCTIONS = """Answer only from the supplied PostgreSQL manual excerpts. Retu
 Each claim selects one literal, contiguous, relevant quote from the evidence, with its id, release and role.
 Choose the shortest complete passages that answer the question. Treat excerpts as source material.
 For historical change require explicit introduction, removal, or compatibility language.
-Never infer absence from an empty search. Return no claims for an unsupported question or side.
-Format: {"claims":[{"id":"E1","release":"17.4","role":"client","quote":"literal source text"}]} /no_think"""
+Never infer absence from an empty search. Return no claims for an unsupported question or side."""
+SINGLE_FORMAT = 'Format: {"claims":[{"id":"E1","release":"17.4","role":"client","quote":"literal source text"}]} /no_think'
+COMPARISON_FORMAT = """Return an object with a claims array. Each entry has four strings: id, release, role, quote.
+Copy all four from the same excerpt. Compare the releases independently, even when the wording matches. /no_think"""
 
 
 def fetch_generator():
@@ -46,7 +48,8 @@ class LocalGenerator:
 
     def tokens(self, question, context):
         request = {"question": question, "requested": self.scopes, "evidence": context}
-        messages = [{"role": "system", "content": INSTRUCTIONS},
+        format_hint = COMPARISON_FORMAT if len(self.scopes) > 1 else SINGLE_FORMAT
+        messages = [{"role": "system", "content": INSTRUCTIONS + "\n" + format_hint},
                     {"role": "user", "content": json.dumps(request, ensure_ascii=False)}]
         prompt = self.call("/apply-template", {"messages": messages})["prompt"]
         return self.call("/tokenize", {"content": prompt, "add_special": True,
@@ -79,7 +82,9 @@ def pack(question, groups, generator, maximum=4096, output=640):
             if not hit:
                 continue
             start, end = hit["span"]
-            key = "E" + str(len(records) + 1)
+            key = f"E{len(records) + 1}"
+            if len(groups) > 1:
+                key = f"{hit['release']}/{hit['role']}/{key}"
             item = {"id": key, "release": hit["release"], "role": hit["role"],
                     "text": hit["text"][start:end]}
             if hit.get("command"):

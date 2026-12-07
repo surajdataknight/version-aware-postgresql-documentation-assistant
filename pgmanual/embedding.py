@@ -63,7 +63,7 @@ def chunks(block, tokenizer, limit, *, flat=False):
         header += block["kind"].title() + "\n"
 
     def fits(text):
-        return len(tokenizer(header + text, add_special_tokens=True, truncation=False)["input_ids"]) <= limit
+        return len(tokenizer(header + text, add_special_tokens=True, truncation=False, verbose=False)["input_ids"]) <= limit
 
     if not fits("x"):
         raise ValueError("section heading exceeds embedding budget")
