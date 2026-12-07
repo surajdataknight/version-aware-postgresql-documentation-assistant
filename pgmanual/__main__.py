@@ -17,6 +17,12 @@ def main():
     bench.add_argument("--modes", nargs="+", choices=["keyword", "dense", "hybrid"], default=["keyword"])
     bench.add_argument("--port", type=int, default=8080)
     bench.add_argument("--answers", action="store_true", help="generate and score final cited quotes")
+    score = sub.add_parser("score", help="score a saved evaluate JSONL file against the local manuals")
+    score.add_argument("results", type=Path)
+    score.add_argument("--k", type=int, default=5)
+    scoring = score.add_mutually_exclusive_group()
+    scoring.add_argument("--reviews", type=Path, help="independent claim judgments in JSONL")
+    scoring.add_argument("--review-template", action="store_true", help="emit unique quotes for review as JSONL")
     sub.add_parser("coverage")
     sub.add_parser("snapshots")
     sub.add_parser("verify").add_argument("snapshot")
@@ -47,6 +53,15 @@ def main():
         else:
             from .answers import fetch_generator
             print(fetch_generator())
+    elif args.action == "score":
+        from .scorecard import load_reviews, read_rows, report, review_template
+        rows = read_rows(args.results)
+        if args.review_template:
+            for item in review_template(rows):
+                print(json.dumps(item))
+        else:
+            reviews = load_reviews(read_rows(args.reviews)) if args.reviews else {}
+            print(json.dumps(report(data, rows, args.k, reviews), indent=2))
     elif args.action == "open":
         release, block = open_citation(data, args.citation)
         print(f"PostgreSQL {release} | {' > '.join(block['headings'])}\n{block['text']}")

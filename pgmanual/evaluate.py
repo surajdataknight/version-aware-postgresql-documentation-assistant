@@ -1,42 +1,48 @@
-"""Check original source spans at equal retrieval and generation budgets."""
+"""Capture retrieval, packing and generation through the normal application paths."""
 
 from time import perf_counter
 from urllib.error import URLError
 
 from .answers import LocalGenerator, answer, pack
+from .benchmark import CASES, fact_matches
 from .index import ROLES, installed, resolve, retrieve
 from .snapshot import open_citation
-
-CASES = [
-    ("16.8", "pg_basebackup --checkpoint", [
-        ("app-pgbasebackup.html", "--checkpoint={fast|spread}"),
-        ("app-pgbasebackup.html", "spread (the default)")]),
-    ("17.4", "For pg_basebackup -i what manifest do I supply and which LSNs must the WAL summaries cover?", [
-        ("app-pgbasebackup.html", "backup manifest for the reference backup must be provided"),
-        ("continuous-archiving.html", "from the start LSN of the prior backup to the start LSN of the current backup")]),
-]
-
-
-def matched(passages, facts):
-    return [any(loc.split("/")[-1].split("#")[0] == page and text in body
-                for loc, body in passages) for page, text in facts]
 
 
 def evaluate(conn, data, modes, port, *, answers=False):
     from .embedding import Encoder
     versions = installed(conn)
     encoder = Encoder() if any(m != "keyword" for m in modes) else None
-    for version, question, facts in CASES:
+    for case in CASES:
+        version, question = case.release, case.question
+        base = {"case_id": case.id, "role": case.role, "release": version, "question": question}
         try:
             selected = resolve(versions, version)
         except ValueError as exc:
-            yield {"release": version, "status": str(exc)}
+            for mode in modes:
+                yield base | {"mode": mode, "status": str(exc)}
             continue
-        server = LocalGenerator(port, scopes=[{"release": version, "role": "all"}])
+        roles = ROLES if case.role == "all" else [case.role]
+        server = LocalGenerator(port, scopes=[{"release": version, "role": case.role}])
+
+        def matches(records, text):
+            return fact_matches(case, [(r["citation"], text(r)) for r in records
+                                       if r["release"] == version and r["role"] in roles])
+
         for mode in modes:
-            before = perf_counter()
-            hits = retrieve(conn, selected, question, ROLES, data, encoder=encoder, mode=mode, context=True)
-            ms = (perf_counter() - before) * 1000
+            started = perf_counter()
+            hits = retrieve(conn, selected, question, roles, data, encoder=encoder, mode=mode, context=True)
+            retrieved = perf_counter()
+            if answers:
+                outcome = answer(question, [hits], server)
+            else:
+                try:
+                    tokens, evidence = pack(question, [hits], server)
+                    outcome = {"prompt_tokens": len(tokens), "context": evidence, "status": "evaluated"}
+                except (URLError, OSError, TimeoutError):
+                    outcome = {"status": "generator tokenizer unavailable"}
+            finished = perf_counter()
+
             invalid = 0
             for hit in hits:
                 try:
@@ -44,29 +50,24 @@ def evaluate(conn, data, modes, port, *, answers=False):
                     invalid += int(release != version or block["text"] != hit["text"])
                 except (ValueError, OSError):
                     invalid += 1
-            result = {"release": version, "mode": mode, "question": question, "facts": facts,
-                      "search_ms": ms, "forbidden_version_hits": sum(h["release"] != version for h in hits),
-                      "invalid_citations": invalid, "candidates": hits,
-                      "candidate_facts": matched([(h["citation"], h["text"][slice(*h["span"])]) for h in hits], facts)}
-            started = perf_counter()
+            result = base | {"mode": mode, "snapshot": selected[2], "build": selected[1],
+                             "facts": [sources[0] for sources in case.facts.values()],
+                             "search_ms": (retrieved - started) * 1000, "candidates": hits,
+                             "forbidden_version_hits": sum(h["release"] != version for h in hits),
+                             "invalid_citations": invalid,
+                             "candidate_facts": matches(hits, lambda h: h["text"][slice(*h["span"])])}
             if answers:
-                outcome = answer(question, [hits], server)
                 result.update(answer_status=outcome["status"], claims=outcome["claims"],
-                              answer_ms=(perf_counter() - started) * 1000,
-                              answer_facts=matched([(h["citation"], h["quote"]) for h in outcome["claims"]], facts))
-                if "detail" in outcome:
-                    result["detail"] = outcome["detail"]
-                if "prompt_tokens" not in outcome:
-                    yield result | {"packed_facts": None, "status": outcome["status"]}
-                    continue
-                evidence, token_count = outcome["context"], outcome["prompt_tokens"]
-            else:
-                try:
-                    tokens, evidence = pack(question, [hits], server)
-                    token_count = len(tokens)
-                except (URLError, OSError, TimeoutError):
-                    yield result | {"packed_facts": None, "status": "generator tokenizer unavailable"}
-                    continue
-            packed = matched([(h["citation"], h["text"]) for h in evidence.values()], facts)
-            yield result | {"prompt_tokens": token_count, "context": evidence, "packed_facts": packed,
-                            "all_facts_packed": all(packed), "status": "evaluated"}
+                              answer_ms=(finished - retrieved) * 1000,
+                              end_to_end_ms=(finished - started) * 1000,
+                              answer_facts=matches(outcome["claims"], lambda h: h["quote"]))
+            if "detail" in outcome:
+                result["detail"] = outcome["detail"]
+            if "prompt_tokens" not in outcome:
+                yield result | {"packed_facts": None, "status": outcome["status"]}
+                continue
+            context = outcome["context"]
+            packed = matches(context.values(), lambda h: h["text"])
+            yield result | {"prompt_tokens": outcome["prompt_tokens"], "context": context,
+                            "packed_facts": packed, "all_facts_packed": all(packed) if packed else None,
+                            "status": "evaluated"}

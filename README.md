@@ -117,13 +117,27 @@ Hybrid search fuses exact identifiers, full-text results and exact pgvector cosi
 
 ## Evaluation and resource checks
 
+The benchmark runs four cases through the same retrieval, packing and answer functions as the CLI. They cover checkpoint mode, two prerequisites from different pages, and the same client compatibility question on 17.4 and 17.5. The 17.4 compatibility paragraph omits the incremental minimum. The 17.5 paragraph gives it explicitly. The expected outcomes for that pair are abstention and a supported answer, respectively.
+
+Save one JSONL file per configuration. Score it offline using the same frozen manuals. The default cutoff is five candidates in the order offered to the packer.
+
 ```sh
-python -m pgmanual --data ../pgdoc-data evaluate --answers --modes keyword dense hybrid
+python -m pgmanual --data ../pgdoc-data evaluate --answers --modes keyword dense hybrid > run.jsonl
+python -m pgmanual --data ../pgdoc-data score run.jsonl --k 5
+python -m pgmanual --data ../pgdoc-data score run.jsonl --review-template > reviews.jsonl
+# Fill in reviewer and statements for each assessed quote.
+python -m pgmanual --data ../pgdoc-data score run.jsonl --reviews reviews.jsonl
 ```
 
-Pass `--answers` to generate answers and report which reviewed facts occur in the final cited quotes. Candidate recall uses the selected character spans, and packed recall uses the text actually sent to the model. Evaluation uses the same retrieval and packing functions as answers. Two reviewed questions check the checkpoint default and the client manifest plus WAL summary requirements. The report counts forbidden-release hits, invalid citations and which required source spans reached the final prompt. Run with the local generator available to measure packed-context recall. For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, rerun the evaluation, then select the structure-aware build by running `index <snapshot-id> --embeddings` again.
+- **Ranking.** Required-fact Recall@k counts distinct required facts in the top k visible spans, accepting labeled alternate passages. Mean nDCG@k uses graded source-block judgments (2 for direct evidence, 1 for useful background, 0 otherwise), exponential gains, logarithmic discounts, and an ideal ranking over the full labeled pool. Repeated blocks earn gain once. Unjudged hits retain their rank and receive zero gain. Check the judged-hit fraction when comparing new retrievers and extend the pool when coverage drops. The benchmark labels are in `pgmanual/benchmark.py`.
+- **Packed evidence and scope.** All-facts coverage requires every fact to survive the actual token budget on an answerable case. The scorecard independently reopens citations and reports the fraction of cases with a release, role or citation violation at retrieval, packing and display. An unavailable tokenizer or generator has an explicit status.
+- **Independent answer review.** Each template row gives the question, quote, citation and acceptable source spans for each fact ID. Reopen the citation with `pgmanual open` using the same `--data` directory. Split the quote into its material factual statements. For each, record the claim, whether the citation supports it in context, whether it is correct as presented for this question and release, and the required fact IDs it actually conveys. Equivalent wording counts. A supported statement can cover zero required facts. For example, a statement entry for the manifest is `{"claim":"The reference backup manifest is required.","supported":true,"correct":true,"facts":["manifest"]}`. Use a reviewer independent of the answering model. The template omits retrieval mode and the model's own verdict. Leave `statements` null for pending review. Reviews match the exact case, citation, release, role and quote, so changed answers require fresh judgment.
+- **Answer metrics.** Faithfulness counts supported statements out of reviewed statements. Completeness counts correctly supported required facts on assessed, answerable cases. A question passes complete-and-correct only with an answered status, all required facts, valid citations and every statement supported and correct. False completion is measured among assessed responses labeled answered. Unnecessary abstention is measured among fully answerable cases with an answer outcome. The unanswerable case and the version pair have separate results. Every rate includes its denominator. Check pending reviews and case statuses before comparing modes.
+- **Latency.** Fresh answer runs measure wall time from retrieval through final answer validation, excluding model startup and benchmark scoring. The report includes nearest-rank p50 and p95 in milliseconds and the sample count. Four cases per mode are a smoke check. The local resource sampler below measures host-wide memory.
 
-With the pinned BGE encoder and Qwen generator, each reviewed question has two required source spans. The table counts spans present in the final model input. Both structure-aware hybrid answers also quoted all required facts. The six structure-aware retrieval runs produced zero wrong-release hits and zero invalid citations.
+For the flat-window comparison, reindex the same snapshot with `index <snapshot-id> --embeddings --flat`, repeat the evaluation with the same cutoff and prompt budget, and restore the structured build with `index <snapshot-id> --embeddings`.
+
+In the earlier two-question run with the pinned BGE encoder and Qwen generator, each question had two required source spans. The table counts spans present in the final model input. Both structure-aware hybrid answers also quoted all required facts. The six structure-aware retrieval runs produced zero wrong-release hits and zero invalid citations.
 
 | Question | Structure-aware keyword | Structure-aware dense | Structure-aware hybrid | Flat hybrid |
 | --- | ---: | ---: | ---: | ---: |

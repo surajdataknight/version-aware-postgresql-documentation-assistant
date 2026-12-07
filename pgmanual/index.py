@@ -25,12 +25,16 @@ def migrate(conn):
                 conn.execute("INSERT INTO manual_migration VALUES (%s)", (file.name,))
 
 
+def page_role(page):
+    if page.startswith("app-") or page == "pgarchivecleanup.html":
+        return "client"
+    return "release" if page.startswith("release-") else "server"
+
+
 def _page(conn, build, page, blocks):
     rows = []
     refs = []
-    role = "release" if page.startswith("release-") else "server"
-    if page.startswith("app-") or page == "pgarchivecleanup.html":
-        role = "client"
+    role = page_role(page)
     for n, block in enumerate(blocks, 1):
         headings = block["headings"]
         rows.append((build, page, n, role, block["command"], block["aliases"],
